@@ -223,3 +223,6 @@ __marimo__/
 .streamlit/secrets.toml
 
 .tmp_notes.md
+
+# Regenerable ML caches (recreated by ml/train_probe.py extract)
+artifacts/activations_*.npz
