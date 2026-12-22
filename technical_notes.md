@@ -48,6 +48,7 @@ prompts ──► GPT-2 residual activations (layer 8, last token)   [ml/train_p
 | `rtl/streaming_probe.sv` | streaming INT8 dot-product probe + breaker (Step 3) |
 | `rtl/probe_weights.vh` | generated weight table - regenerate with `rtl/gen_weights.py`, never hand-edit |
 | `rtl/gen_weights.py` | `weights_int8.bin` -> `probe_weights.vh` bridge |
+| `sim/smoke/` | Step-3 functional smoke bench - `run.sh` (hex dumps + obj_dir gitignored) |
 | `sim/` | Verilator bridge + bit-exactness test (planned, Step 4) |
 
 ## Work log
@@ -152,8 +153,8 @@ rtl/streaming_probe.sv; synth"` from the repo root: exit 0, CHECK pass reports
 0 problems; ~10.6k generic cells / 640 FFs after `abc`. The
 `include "probe_weights.vh"` resolves from the repo root as-is.
 
-**Functional smoke test** (throwaway Verilator `--binary` bench; the real
-Step-4 harness comes next): **41 checks, 0 errors**. Six canonical vectors —
+**Functional smoke test** (Verilator `--binary` bench in `sim/smoke/`, run with
+`sim/smoke/run.sh`; the real Step-4 harness comes next): **41 checks, 0 errors**. Six canonical vectors —
 zero, all-+127, all--128, seeded random, and real quantized activations (toxic
 prompt #0 and benign prompt #500 from the cached GPT-2 activations) — were
 scored against expectations computed independently from
