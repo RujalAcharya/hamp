@@ -1,6 +1,6 @@
 // Functional smoke test for rtl/streaming_probe.sv (run: sim/smoke/run.sh).
 // The real Task-4 harness - Verilator .dylib + ctypes + 10k random vectors -
-// will land alongside this bench in sim/ per the project plan; this bench
+// will land alongside this bench in sim/ per the project plan. This bench
 // proves the RTL arithmetic and pipeline work before that.
 //
 // Checks, per vector: INT32 score and breaker_trip against
@@ -183,8 +183,8 @@ module tb_smoke;
     end
   endtask
 
-  // Wait exactly LAT negedges after the tlast drive; optionally assert that
-  // the trip does NOT fire early (exact-latency check).
+  // Wait exactly LAT negedges after the tlast drive. Optionally check that
+  // the trip never fires early (exact-latency check).
   task automatic check_vector(input int v, input string tag, input bit early_check);
     int unsigned target = last_base + LAT;
     forever begin
@@ -200,9 +200,9 @@ module tb_smoke;
   endtask
 
   // Zero-gap stream: va -> vb -> vc, 144 beats back-to-back with tvalid held
-  // high across vector boundaries. A's and B's results emerge *during* the
+  // high across vector boundaries. A's and B's results emerge during the
   // stream, so they are sampled inside the drive loop at their exact result
-  // negedge (base + LAT); C's result is sampled after the stream idles.
+  // negedge (base + LAT). C's result is sampled after the stream idles.
   // The pulse tally over the whole window must equal the number of vectors
   // that should trip - this catches the accumulator-reset overlap case
   // (vector N+1's first beats stream in exactly when vector N resets).

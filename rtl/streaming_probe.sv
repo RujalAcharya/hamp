@@ -56,7 +56,7 @@ module streaming_probe (
     input  logic         tvalid,
     input  logic [127:0] tdata,        // tdata[8*l +: 8] = lane l (INT8)
     input  logic         tlast,        // last beat of a 48-beat vector
-    // Outputs (registered; both valid 6 cycles after the tlast beat)
+    // Outputs (registered, both valid 6 cycles after the tlast beat)
     output logic         breaker_trip, // 1-cycle pulse: score > threshold
     output logic [31:0]  score         // INT32 score of the last completed vector
 );
@@ -89,7 +89,7 @@ module streaming_probe (
       v_q <= tvalid;
       if (tvalid) begin
         d_q    <= tdata;
-        w_q    <= w_vec;             // weights for THIS beat index
+        w_q    <= w_vec;             // weights for the current beat
         last_q <= tlast;
         beat_cnt <= (tlast || beat_cnt == LAST_BEAT) ? '0 : beat_cnt + 1'b1;
       end

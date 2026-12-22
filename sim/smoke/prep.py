@@ -8,7 +8,7 @@ ml/train_probe.py::quantize_probe semantics:
 
 Also cross-checks the generated rtl/probe_weights.vh against the .bin.
 Outputs (hex files read by tb_smoke.sv via $readmemh) land next to this
-script; run sim/smoke/run.sh to build and execute the simulation.
+script. Run sim/smoke/run.sh to build and execute the simulation.
 """
 
 from __future__ import annotations

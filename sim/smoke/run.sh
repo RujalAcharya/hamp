@@ -2,7 +2,7 @@
 # Step-3 functional smoke test for rtl/streaming_probe.sv:
 #   1. prep.py  - NumPy expectations from artifacts/weights_int8.bin + hex dumps
 #   2. verilator --binary build of tb_smoke.sv + the DUT
-#   3. run the sim; exit non-zero on any check failure.
+#   3. run the sim. Exits non-zero on any check failure.
 #
 # The -Wno flags silence intentional TB patterns: blocking assignments in a
 # negedge counter (BLKSEQ/PROCASSINIT) and deliberate signed widening in the
