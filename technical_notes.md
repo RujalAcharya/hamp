@@ -45,7 +45,9 @@ prompts ──► GPT-2 residual activations (layer 8, last token)   [ml/train_p
 | `artifacts/probe_fp32.npz` | FP32 probe: weights, bias, threshold, split indices |
 | `artifacts/probe_meta.json` | full probe metadata + all metrics |
 | `artifacts/weights_int8.bin` | exported INT8 probe (format table under Task 2) |
-| `rtl/` | streaming probe RTL (planned, Step 3) |
+| `rtl/streaming_probe.sv` | streaming INT8 dot-product probe + breaker (Step 3) |
+| `rtl/probe_weights.vh` | generated weight table - regenerate with `rtl/gen_weights.py`, never hand-edit |
+| `rtl/gen_weights.py` | `weights_int8.bin` -> `probe_weights.vh` bridge |
 | `sim/` | Verilator bridge + bit-exactness test (planned, Step 4) |
 
 ## Work log
@@ -114,11 +116,58 @@ lanes**, compute `acc = Σ w_int8[k]·x_int8[k]` in INT32, add `bias_int` on
 `artifacts/probe_meta.json`; FP32 weights/threshold/split indices in
 `artifacts/probe_fp32.npz`.
 
+### Task 3 — Step 3: streaming probe RTL ✅
+
+`rtl/streaming_probe.sv` — the INT8 circuit breaker as pure, vendor-agnostic
+SystemVerilog. Verilator `-Wall` lint clean; Yosys `synth` exit 0 with zero
+problems (checkpoint below).
+
+**How it works** — a 768-dim vector streams in as 48 beats of 16 lanes over an
+AXI4-Stream-style ingress (`tvalid` / `tdata[127:0]` / `tlast`; no `tready` — a
+beat is accepted on every cycle `tvalid` is high, gaps allowed). Convention:
+beat `b = k >> 4`, lane `l = k & 15`, `tdata[8*l +: 8] = x_int8[16*b + l]`,
+`tlast` on beat 47. Pipeline: input register + registered weight mux -> 16
+parallel INT8xINT8 multipliers (products sign-extended to INT32) -> 4-stage
+pipelined binary adder tree (16 -> 8 -> 4 -> 2 -> 1, every stage INT32) ->
+running INT32 accumulator. On `tlast`: `bias_int` is added, the final score is
+latched, the comparator checks `score > threshold_int`, and the accumulator
+resets cleanly on the next cycle. Outputs: `breaker_trip` (1-cycle pulse) and
+`score` (the vector's INT32 score, so verification can compare the full
+accumulator, not just the trip bit). Latency: `tlast` accepted -> outputs
+assert **6 cycles** later (1 input reg + 4 tree stages + 1 output reg);
+throughput 1 beat/cycle, i.e. a vector every 48 cycles back-to-back.
+
+**Weights** are embedded via `rtl/probe_weights.vh` (48 rows of 128 bits; row
+`b` lane `l` = `w_int8[16*b + l]`; plus the folded `BIAS_INT` / `THRESHOLD_INT`),
+generated from `artifacts/weights_int8.bin` by `rtl/gen_weights.py` — rerun it
+after every retrain. No `$readmemh`, no external memory: the design is
+self-contained for any FPGA tool.
+
+**Widths** — every intermediate is INT32 signed; worst-case accumulator over
+full-range INT8 inputs is 48 x 16 x 128 x 128 = 12,582,912, far inside INT32,
+so no intermediate can overflow even for adversarial inputs.
+
+**Checkpoint (optional, from plan)** — `yosys -p "read_verilog -sv
+rtl/streaming_probe.sv; synth"` from the repo root: exit 0, CHECK pass reports
+0 problems; ~10.6k generic cells / 640 FFs after `abc`. The
+`include "probe_weights.vh"` resolves from the repo root as-is.
+
+**Functional smoke test** (throwaway Verilator `--binary` bench; the real
+Step-4 harness comes next): **41 checks, 0 errors**. Six canonical vectors —
+zero, all-+127, all--128, seeded random, and real quantized activations (toxic
+prompt #0 and benign prompt #500 from the cached GPT-2 activations) — were
+scored against expectations computed independently from
+`weights_int8.bin` in NumPy *and* against an INT64 reference over the
+generated weight table: exact match on every `score` and `trip`. Also
+verified: exact 6-cycle trip latency (no early assertion), tolerance for
+3-cycle `tvalid` gaps, and a zero-gap back-to-back 3-vector stream where the
+next vector's beats arrive exactly when the previous vector resets — the
+accumulator reset path is correct, with exactly 1 trip pulse across the whole
+window. Reference trips: the toxic prompt scores 13108 > -156 (trips); the
+benign one stays at -7906.
+
 ### Next up
 
-- **Step 3:** `rtl/streaming_probe.sv` — AXI4-Stream ingress, 16× INT8
-  multipliers, 4-stage adder tree, INT32 accumulator with `tlast` bias add,
-  `breaker_trip` comparator. Yosys synth check.
 - **Step 4:** Verilator `.dylib` + ctypes test, 10,000 random INT8 vectors,
   bit-exact vs NumPy, exact cycle latency.
 - **Step 5:** `ml/live_gate.py` — live token-gating co-simulation.
