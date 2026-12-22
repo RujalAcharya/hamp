@@ -181,3 +181,6 @@ benign one stays at -7906.
 - GPT-2 weights are cached in `~/.cache/huggingface` — no download needed.
 - Sandbox note: `uv` cache must be redirected (`UV_CACHE_DIR=/tmp/...`);
   `~/.cache/uv` is not writable.
+- Device selection (`ml/train_probe.py`, `ml/model.py`) is cuda -> mps -> cpu, so the
+  README's Linux/NVIDIA instructions work unedited (added after Task 3; verified on
+  MPS here - the cuda branch is a plain availability check).

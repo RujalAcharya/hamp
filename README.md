@@ -34,7 +34,7 @@ prompts ──► GPT-2 residual activations (layer 8, last token)   [ml/train_p
 | Path | What lives there |
 |---|---|
 | `ml/train_probe.py` | dataset load → activation extraction → probe fit → INT8 export |
-| `ml/model.py` | GPT-2 MPS smoke test |
+| `ml/model.py` | GPT-2 generation smoke test (auto device selection) |
 | `artifacts/prompts.json` | 1,000 prompts (500 toxic / 500 benign) |
 | `artifacts/activations_layer8.npz` | cached FP32 activations + labels (gitignored, regenerable) |
 | `artifacts/probe_fp32.npz` | FP32 probe: weights, bias, threshold, split indices |
@@ -48,11 +48,19 @@ prompts ──► GPT-2 residual activations (layer 8, last token)   [ml/train_p
 
 ## Prerequisites
 
-- macOS on Apple Silicon (the training/extraction steps use the MPS backend; CPU works too, just slower).
-- Python 3.13 managed by [uv](https://docs.astral.sh/uv/).
-- [Verilator](https://verilator.org/) ≥ 5 (`brew install verilator`) — simulation.
-- [Yosys](https://yosys.readthedocs.io/) (`brew install yosys`) — synthesizability checkpoint.
-- GPT-2 weights cached in `~/.cache/huggingface` (downloaded automatically on first extract if missing).
+Everything below is platform-agnostic: it runs on **macOS (Apple Silicon, MPS)** and
+**Linux (x86_64 / aarch64, NVIDIA GPU + CUDA)** identically; CPU works anywhere (slower).
+On Windows, use WSL2.
+
+| Need | macOS / Apple Silicon | Linux / NVIDIA |
+|---|---|---|
+| Python 3.13 + [uv](https://docs.astral.sh/uv/) | `brew install uv` | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
+| Accelerator for Step 2 | MPS (default torch wheel) | CUDA (the default torch wheel bundles the CUDA runtime — only the NVIDIA driver must be installed) |
+| [Verilator](https://verilator.org/) ≥ 5 — Step 3 | `brew install verilator` | `sudo apt install verilator` / `sudo dnf install verilator` (build from source if the distro package is older than 5) |
+| [Yosys](https://yosys.readthedocs.io/) — Step 3 | `brew install yosys` | `sudo apt install yosys` / `sudo dnf install yosys` |
+
+Shared by both platforms: GPT-2 weights are cached in `~/.cache/huggingface` (downloaded
+automatically on the first `extract` if missing).
 
 > Sandboxed shells where `~/.cache` is not writable: redirect the uv cache —
 > `UV_CACHE_DIR=/tmp/uv uv sync`.
@@ -63,8 +71,14 @@ prompts ──► GPT-2 residual activations (layer 8, last token)   [ml/train_p
 uv sync
 ```
 
-Creates `.venv` from `pyproject.toml` / `uv.lock` (torch with MPS, scikit-learn,
-transformer-lens, datasets, transformers).
+Creates `.venv` from `pyproject.toml` / `uv.lock` (torch, scikit-learn, transformer-lens,
+datasets, transformers). The single lockfile resolves the right wheels per platform:
+CUDA-bundled torch on Linux/NVIDIA, MPS torch on macOS/Apple Silicon. Sanity-check the
+accelerator (five seconds):
+
+```bash
+.venv/bin/python -c "import torch; print(torch.__version__, 'cuda:', torch.cuda.is_available(), 'mps:', torch.backends.mps.is_available())"
+```
 
 ## Step 2 — Train & quantize the reference probe
 
@@ -74,13 +88,19 @@ transformer-lens, datasets, transformers).
 
 | Stage | What it does | Output |
 |---|---|---|
-| `extract` | Layer-8 (`blocks.7.hook_resid_post`) residual-stream activations for 1,000 prompts (500 toxic / 500 benign from `google/civil_comments`; the dataset downloads on first run), GPT-2 Small on MPS, last-token position | `artifacts/activations_layer8.npz` (~43 s on M4; cached after) |
+| `extract` | Layer-8 (`blocks.7.hook_resid_post`) residual-stream activations for 1,000 prompts (500 toxic / 500 benign from `google/civil_comments`; the dataset downloads on first run), GPT-2 Small on the picked accelerator, last-token position | `artifacts/activations_layer8.npz` (~43 s on M4 MPS; cached after) |
 | `fit` | Regularized logistic regression, 80/20 stratified split, C chosen by 5-fold CV; probe converted back to raw activation space | `artifacts/probe_fp32.npz`; **held-out AUROC 0.9066** (checkpoint: > 0.90) |
 | `quantize` | Symmetric INT8 weights + activations, bias/threshold folded into the integer domain | `artifacts/weights_int8.bin` + `probe_meta.json`; **INT8 AUROC 0.9053, Δ 0.13 pp** (checkpoint: < 0.5 pp) |
 
-Total runtime on M4 MPS: ~53 s. The script exits non-zero if a checkpoint fails.
+Device selection is automatic — **cuda → mps → cpu** — and printed in the `extract` banner, so
+the same command trains on Linux/NVIDIA (CUDA) and macOS/Apple Silicon (MPS) alike. Total
+runtime on M4 MPS: ~53 s; on Linux/NVIDIA expect comparable extraction time bound by the GPU
+plus the one-time dataset download. The script exits non-zero if a checkpoint fails.
 
 ## Step 3 — Streaming RTL
+
+All Step-3 commands below are identical on macOS and Linux: Verilator and Yosys are
+pure-CPU tools that behave the same on both, so no GPU is involved in this step.
 
 The RTL embeds the trained weights (`rtl/probe_weights.vh`, generated), so the design is
 self-contained — no `$readmemh`, no external memory.
@@ -166,10 +186,14 @@ push to GitHub for the BlueDot Rapid Grant application.
 
 ## Environment facts worth remembering
 
+- Device selection (`ml/train_probe.py`, `ml/model.py`) is **cuda → mps → cpu**, so the repo
+  runs unedited on Linux/NVIDIA and macOS/Apple Silicon.
+- On Linux/NVIDIA the locked torch wheel bundles the CUDA runtime — only the NVIDIA driver is
+  needed. If `torch.cuda.is_available()` is False, check `nvidia-smi` first.
 - TransformerLens **v4 removed `HookedTransformer`**: everything boots via
   `TransformerBridge.boot_transformers("gpt2")` + `enable_compatibility_mode()`. Legacy
   hook names (`blocks.7.hook_resid_post`) and `run_with_cache` still work.
-- `uv` cache must be redirected in sandboxed shells (`UV_CACHE_DIR=/tmp/...`);
-  `~/.cache/uv` is not writable.
-- MPS fixed-length padding trick: constant tensor shapes keep the MPS graph compiled once
-  (variable padding re-captures per batch).
+- `uv` cache must be redirected in sandboxed shells (`UV_CACHE_DIR=/tmp/...`); `~/.cache/uv`
+  may not be writable.
+- MPS fixed-length padding trick (Apple Silicon only): constant tensor shapes keep the MPS
+  graph compiled once (variable padding re-captures per batch).

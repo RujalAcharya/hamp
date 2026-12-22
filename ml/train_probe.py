@@ -74,10 +74,24 @@ def load_toxicity_prompts(n_per_class: int = 500):
     return prompts, labels
 
 
+def pick_device() -> str:
+    """Preferred accelerator: cuda -> mps -> cpu.
+
+    Keeps the pipeline runnable on Linux/NVIDIA (cuda), macOS/Apple Silicon
+    (mps), and anywhere else (cpu) without edits. The chosen device is
+    printed in the extract stage banner.
+    """
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
 def boot_model():
     from transformer_lens import TransformerBridge
 
-    device = "mps" if torch.backends.mps.is_available() else "cpu"
+    device = pick_device()
     model = TransformerBridge.boot_transformers(MODEL_NAME, device=device)
     model.enable_compatibility_mode()
     tokenizer = model.tokenizer

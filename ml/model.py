@@ -1,7 +1,16 @@
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-device = "mps" if torch.backends.mps.is_available() else "cpu"
+def pick_device() -> str:
+    """cuda -> mps -> cpu; same selection as ml/train_probe.py."""
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+device = pick_device()
 
 tokenizer = AutoTokenizer.from_pretrained("gpt2")
 model = AutoModelForCausalLM.from_pretrained("gpt2").to(device)
