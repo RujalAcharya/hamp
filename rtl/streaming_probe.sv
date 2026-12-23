@@ -3,7 +3,7 @@
 //                    activations. Pure, vendor-agnostic SystemVerilog: only
 // synthesizable constructs (no initial blocks, no $readmemh, no delays).
 //
-// What it computes
+// What it computes 
 // ----------------
 //   A trained linear probe watches the residual stream after every token:
 //   score = w . x + b, trip when score > threshold. The probe was quantized
@@ -52,7 +52,7 @@
 module streaming_probe (
     input  logic         clk,
     input  logic         rst_n,        // async, active low
-    // AXI4-Stream style ingress: one 16-lane INT8 beat per tvalid cycle
+    // AXI4-Stream style ingress: one 16-lane INT8 beat per tvalid cycle 
     input  logic         tvalid,
     input  logic [127:0] tdata,        // tdata[8*l +: 8] = lane l (INT8)
     input  logic         tlast,        // last beat of a 48-beat vector
