@@ -1,4 +1,4 @@
-# Step 4: build artifacts/libprobe_sim.dylib on macOS or libprobe_sim.so
+# Build artifacts/libprobe_sim.dylib on macOS or libprobe_sim.so
 # on Linux from rtl/streaming_probe.sv and sim/sim_bridge.cpp.
 #
 #   make        build the library

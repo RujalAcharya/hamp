@@ -1,4 +1,4 @@
-// C ABI bridge around the Verilated streaming_probe model (Step 4).
+// C ABI bridge around the Verilated streaming_probe model.
 //
 // sim/Makefile builds this together with the generated Verilated model
 // (sim/obj_dir) into artifacts/libprobe_sim.dylib on macOS or

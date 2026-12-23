@@ -1,6 +1,6 @@
 """"Reference toxicity probe: dataset -> activations -> logistic probe -> INT8 export.
 
-Pipeline stages (mirrors Step 2 of the project plan):
+Pipeline stages:
 
   extract   TransformerLens layer-8 residual-stream activations for every prompt
   fit       regularized logistic-regression probe + held-out AUROC check (> 0.90)

@@ -227,11 +227,11 @@ __marimo__/
 # Regenerable ML caches (recreated by ml/train_probe.py extract)
 artifacts/activations_*.npz
 
-# Regenerable Step-3 smoke-test outputs (rebuilt by sim/smoke/run.sh)
+# Regenerable smoke-test outputs (rebuilt by sim/smoke/run.sh)
 sim/smoke/*.hex
 sim/smoke/obj_dir/
 
-# Regenerable Step-4 sim library and Verilator output (rebuilt by sim/Makefile;
+# Regenerable sim library and Verilator output (rebuilt by sim/Makefile;
 # the Linux .so is already covered by the *.so rule above)
 artifacts/libprobe_sim.dylib
 sim/obj_dir/

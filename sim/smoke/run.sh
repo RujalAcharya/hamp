@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Step-3 functional smoke test for rtl/streaming_probe.sv:
+# Functional smoke test for rtl/streaming_probe.sv:
 #   1. prep.py  - NumPy expectations from artifacts/weights_int8.bin + hex dumps
 #   2. verilator --binary build of tb_smoke.sv + the DUT
 #   3. run the sim. Exits non-zero on any check failure.

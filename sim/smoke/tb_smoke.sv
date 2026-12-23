@@ -1,7 +1,6 @@
 // Functional smoke test for rtl/streaming_probe.sv (run: sim/smoke/run.sh).
-// The real Task-4 harness - Verilator .dylib + ctypes + 10k random vectors -
-// will land alongside this bench in sim/ per the project plan. This bench
-// proves the RTL arithmetic and pipeline work before that.
+// The full sim harness (sim_bridge.cpp + test_probe.py) lives alongside in
+// sim/. This bench proves the RTL arithmetic and pipeline work on its own.
 //
 // Checks, per vector: INT32 score and breaker_trip against
 //   (a) expectations computed independently from artifacts/weights_int8.bin
