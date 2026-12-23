@@ -48,7 +48,9 @@ prompts ──► GPT-2 residual activations (layer 8, last token)   [ml/train_p
 | `rtl/probe_weights.vh` | generated weight table. Rebuild with `rtl/gen_weights.py`, do not edit by hand |
 | `rtl/gen_weights.py` | converts `weights_int8.bin` into `probe_weights.vh` |
 | `sim/smoke/` | Step 3 smoke bench. Run `sim/smoke/run.sh` (hex dumps and obj_dir are gitignored) |
-| `sim/` | Verilator bridge and bit-exactness test (Step 4, planned) |
+| `sim/Makefile` | builds the sim library (Step 4): macOS `.dylib`, Linux `.so` |
+| `sim/sim_bridge.cpp` | C ABI wrapper around the Verilated model (Step 4) |
+| `sim/test_probe.py` | bit-exactness checkpoint: 10,000 random INT8 vectors (Step 4) |
 
 ## Work log
 
@@ -166,10 +168,53 @@ The accumulator reset path is correct, with exactly 1 trip pulse across the whol
 window. Reference trips: the toxic prompt scores 13108 > -156 (trips), the
 benign one stays at -7906.
 
+### Task 4: Verilator sim library and bit-exactness ✅
+
+`sim/` turns the Step 3 RTL into a shared library that Python can call, and
+proves the RTL and the NumPy reference agree bit for bit. All commands run
+from the repo root and work unchanged on macOS and Linux.
+
+**Build** (`sim/Makefile`): Verilator generates the C++ model into
+`sim/obj_dir/`. The Makefile then compiles `sim/sim_bridge.cpp` and links the
+model, the Verilated runtime, and the bridge into
+`artifacts/libprobe_sim.dylib` (macOS) or `artifacts/libprobe_sim.so`
+(Linux). The model, the runtime, and the bridge must all see the same
+`-DVL_TIME_CONTEXT` setting; the Makefile sets it everywhere. `make -C sim
+clean` removes everything generated, including the library.
+
+**C ABI** (`sim/sim_bridge.cpp`): `probe_init` creates and resets the model,
+`probe_free` and `probe_reset` manage it. `probe_step` drives one clock cycle
+(one INT8 beat, or an idle cycle) and returns `breaker_trip` plus the current
+`score`. `probe_eval_vector` feeds a full 768-byte INT8 vector (48 beats,
+`tvalid` held high, `tlast` on beat 47), waits 5 idle cycles, and returns the
+trip bit with the INT32 score and the latency. The beat packing follows the
+RTL convention: lane `l` of beat `b` is `x[16*b + l]`, packed into four
+little-endian 32-bit chunks of `tdata`.
+
+**Checkpoint** (`sim/test_probe.py`, run with `make -C sim test`):
+
+- Four known vectors (zero, all +127, all -128, alternating) match the NumPy
+  reference on score, trip, and latency. Scores: -5529, 1837, -12953, 152032.
+- Trip pulse timing: after the `tlast` beat, the pulse appears on exactly the
+  5th rising edge and lasts one cycle (`[0, 0, 0, 0, 1, 0]`).
+- Consecutive vectors through repeated `probe_eval_vector` calls: scores and
+  trips stay correct.
+- Gap-free back-to-back stream of three vectors (144 beats, no idle cycles):
+  149 cycles total, results land at cycles 52, 100, 148 (each 5 edges after
+  its own `tlast`, in the middle of the next vector), and exactly one trip
+  pulse, at cycle 52. This is the accumulator reset path through the C ABI.
+- 10,000 random INT8 vectors (NumPy seed 42) against a batched INT64 dot
+  product: 0 mismatches and 4,701 trips. The run takes about 0.2 s on this M4
+  Mac (throughput varies with machine load).
+
+**Checkpoint verdict**: 100% bit-exact agreement across 10,000 vectors.
+Latency is 5 rising edges after the `tlast` capture edge, or 6 cycles when
+the `tlast` cycle itself is counted (1 input register, 4 adder-tree stages,
+1 output register). Back-to-back vectors complete every 48 cycles, so at
+300 MHz a single vector clears in about 180 ns.
+
 ### Next up
 
-- **Step 4:** Verilator `.dylib` and ctypes test. 10,000 random INT8 vectors,
-  bit-exact vs NumPy, exact cycle latency.
 - **Step 5:** `ml/live_gate.py`, live token gating co-simulation.
 - **Step 6:** README, artifacts policy, push to GitHub.
 

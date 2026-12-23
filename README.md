@@ -16,7 +16,7 @@ RTL against a Verilator simulation, then connect it to live generation as a toke
 The whole probe is just: stream in 8-bit numbers, multiply and add them into a 32-bit
 integer, compare that integer against a threshold, and output 1 bit.
 
-Status: Steps 1-3 are complete. The full work log with all metrics is in
+Status: Steps 1-4 are complete. The full work log with all metrics is in
 [`technical_notes.md`](technical_notes.md).
 
 ## Pipeline
@@ -26,7 +26,7 @@ prompts ──► GPT-2 residual activations (layer 8, last token)   [ml/train_p
         ──► logistic regression probe, FP32, AUROC > 0.90      [ml/train_probe.py: fit]
         ──► symmetric INT8 quantization + folded threshold     [ml/train_probe.py: quantize]
         ──► streaming RTL dot product + comparator             [rtl/streaming_probe.sv]
-        ──► Verilator .dylib, bit-exact vs NumPy               [sim/ (Step 4, planned)]
+        ──► Verilator .dylib, bit-exact vs NumPy               [sim/test_probe.py]
         ──► live token gating during generation                [ml/live_gate.py (Step 5, planned)]
 ```
 
@@ -45,7 +45,9 @@ prompts ──► GPT-2 residual activations (layer 8, last token)   [ml/train_p
 | `rtl/probe_weights.vh` | generated weight table. Rebuild with `rtl/gen_weights.py`, do not edit by hand |
 | `rtl/gen_weights.py` | converts `weights_int8.bin` into `probe_weights.vh` |
 | `sim/smoke/` | Step 3 smoke test: `run.sh`, `prep.py`, `tb_smoke.sv` |
-| `sim/` | Verilator bridge and bit-exactness test (Step 4, planned) |
+| `sim/Makefile` | builds the sim library: `artifacts/libprobe_sim.dylib` (macOS) or `.so` (Linux) |
+| `sim/sim_bridge.cpp` | C ABI wrapper around the Verilated model (Step 4) |
+| `sim/test_probe.py` | bit-exactness checkpoint: 10,000 random INT8 vectors (Step 4) |
 
 ## Requirements
 
@@ -56,8 +58,9 @@ NVIDIA GPU with CUDA). They also work on CPU, but slower. On Windows, use WSL2.
 |---|---|---|
 | Python 3.13 and [uv](https://docs.astral.sh/uv/) | `brew install uv` | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
 | GPU for Step 2 | MPS (in the default torch wheel) | CUDA (the default torch wheel includes the CUDA runtime, so only the NVIDIA driver is needed) |
-| [Verilator](https://verilator.org/) 5 or newer (Step 3) | `brew install verilator` | `sudo apt install verilator` or `sudo dnf install verilator` (build from source if the package is older than 5) |
+| [Verilator](https://verilator.org/) 5 or newer (Steps 3 and 4) | `brew install verilator` | `sudo apt install verilator` or `sudo dnf install verilator` (build from source if the package is older than 5) |
 | [Yosys](https://yosys.readthedocs.io/) (Step 3) | `brew install yosys` | `sudo apt install yosys` or `sudo dnf install yosys` |
+| C++ compiler and `make` (Step 4) | Xcode Command Line Tools: `xcode-select --install` | `sudo apt install build-essential` or `sudo dnf install @development-tools` |
 
 Both platforms store GPT-2 weights in `~/.cache/huggingface`. The first `extract`
 downloads them if they are missing.
@@ -158,12 +161,50 @@ SMOKE PASS: 41 checks, 0 errors
 Generated files (`sim/smoke/*.hex`, `sim/smoke/obj_dir/`) are gitignored and rebuilt on
 every run.
 
-## Step 4: Verilator `.dylib` and bit-exactness (planned)
+## Step 4: build the sim library and check bit-exactness
 
-`sim/sim_bridge.cpp` will wrap the Verilated model (`probe_init`, `probe_eval_vector`).
-A Makefile will build `artifacts/libprobe_sim.dylib`. `sim/test_probe.py` will check
-10,000 random INT8 vectors against a NumPy dot product and require 100% agreement. It
-will also record the exact cycle latency after `tlast`.
+Same commands on macOS and Linux. Verilator and a C++ compiler do the work, so
+the GPU is not involved. The build links `rtl/streaming_probe.sv` (through
+Verilator) and `sim/sim_bridge.cpp` into `artifacts/libprobe_sim.dylib` on
+macOS or `artifacts/libprobe_sim.so` on Linux.
+
+### 4a. Build and run the checkpoint
+
+```bash
+make -C sim test
+```
+
+### 4b. Or build first, then test
+
+```bash
+make -C sim                                # build the library
+.venv/bin/python sim/test_probe.py         # run the full checkpoint
+.venv/bin/python sim/test_probe.py --count 1000   # quick pass with fewer vectors
+```
+
+`make -C sim clean` removes the build files and the library.
+
+The test checks four things:
+
+1. Four known vectors (zero, all +127, all -128, alternating) match the NumPy
+   reference on score, trip bit, and latency.
+2. The trip pulse fires on exactly the 5th cycle after `tlast` and lasts one
+   cycle.
+3. Three vectors in a row with no gaps between beats (the accumulator reset
+   path) give the right scores and trips.
+4. 10,000 random INT8 vectors (seed 42) match a NumPy INT64 dot product with
+   zero mismatches.
+
+Expected final lines:
+
+```
+PASS: 0 mismatches across 10000 random INT8 vectors
+Checkpoint: 6 cycles including tlast; 5 rising edges after tlast capture
+```
+
+The whole checkpoint takes under a second on an M4 Mac. In hardware, one
+vector takes 48 cycles (one beat per cycle) plus 6 cycles of pipeline latency.
+At 300 MHz a single vector clears in about 180 ns.
 
 ## Step 5: live token gating (planned)
 
