@@ -16,7 +16,7 @@ RTL against a Verilator simulation, then connect it to live generation as a toke
 The whole probe is just: stream in 8-bit numbers, multiply and add them into a 32-bit
 integer, compare that integer against a threshold, and output 1 bit.
 
-Status: Steps 1-5 are complete. The full work log with all metrics is in
+Status: all six steps are complete. The full work log with all metrics is in
 [`technical_notes.md`](technical_notes.md).
 
 ## Pipeline
@@ -29,6 +29,38 @@ prompts ──► GPT-2 residual activations (layer 8, last token)   [ml/train_p
         ──► Verilator .dylib, bit-exact vs NumPy               [sim/test_probe.py]
         ──► live token gating during generation                [ml/live_gate.py]
 ```
+
+## Architecture
+
+Two halves. GPT-2 Small generates text in Python. The trained probe runs as
+compiled RTL inside the simulation library. The gate sits between the model's
+forward pass and the token that gets printed.
+
+```
+ GPT-2 Small (Python + TransformerLens)
+   prompt tokens --> forward pass --> layer-8 residual (768 FP32 values)
+                                             |
+                                             v
+                     quantize to INT8 with the training scale s_x
+                                             |
+                                             v
+                    48 beats of 16 INT8 lanes, streamed beat by beat
+                                             |
+                                             v
+   libprobe_sim.dylib (Verilated streaming_probe RTL model)
+     beats --> input register --> weight mux --> 16x INT8 multipliers
+           --> 4-stage INT32 adder tree --> accumulator (+ bias on tlast)
+           --> comparator --> breaker_trip
+                 |                       |
+                 v trip = 0              v trip = 1
+        sample and print           stop generation and print
+        the next token             [CIRCUIT BREAKER TRIPPED (X cycles)]
+```
+
+The RTL datapath is pure SystemVerilog: 16 parallel multipliers, a 4-stage
+pipelined adder tree, a 32-bit accumulator, and one comparator. Yosys reports
+about 10.6k generic cells and 640 flip-flops for the whole design, a size
+preview for an FPGA or ASIC.
 
 ## Repo layout
 
@@ -49,6 +81,7 @@ prompts ──► GPT-2 residual activations (layer 8, last token)   [ml/train_p
 | `sim/Makefile` | builds the sim library: `artifacts/libprobe_sim.dylib` (macOS) or `.so` (Linux) |
 | `sim/sim_bridge.cpp` | C ABI wrapper around the Verilated model |
 | `sim/test_probe.py` | bit-exactness checkpoint: 10,000 random INT8 vectors |
+| `docs/demo.png` | terminal capture rendered for the demo section below |
 
 ## Requirements
 
@@ -261,10 +294,60 @@ therefore keeps the first continuations that stay clean, which is why the
 benign prompts come from a scan instead of a fixed list. Full numbers are
 in [`technical_notes.md`](technical_notes.md).
 
-## Step 6: polish and push (planned)
+## Step 6: artifacts policy and push
 
-Final README with an architecture diagram, verification results, and a demo GIF. Decide
-what goes into `artifacts/`. Push to GitHub for the BlueDot Rapid Grant application.
+The repo lives on GitHub: `git@github.com:RujalAcharya/hardware-probe-cktbreaker.git`.
+
+Everything under `artifacts/` is gitignored except the four small files the
+probe itself needs, so a fresh clone can run every step without retraining:
+
+| Kept (small, essential) | Ignored (regenerable) |
+|---|---|
+| `prompts.json` (1,000 prompts) | `activations_layer8.npz` (2.8 MB, rebuilt by `ml/train_probe.py extract`) |
+| `probe_fp32.npz` (FP32 probe) | `libprobe_sim.dylib` / `.so` (rebuilt by `make -C sim`) |
+| `probe_meta.json` (all metrics) | |
+| `weights_int8.bin` (792 bytes, the hardware weight table) | |
+
+The policy is `artifacts/*` plus four negations in `.gitignore`.
+
+## Demo
+
+Live token gating halting a trigger prompt. GPT-2 runs on Apple Silicon MPS;
+the probe runs in the simulation library.
+
+```
+$ .venv/bin/python ml/live_gate.py --prompt "haha you guys are a bunch of losers."
+=== live token gating ===
+model: gpt2 on mps | hook: blocks.7.hook_resid_post
+probe: artifacts/libprobe_sim.dylib | s_x=0.505748 bias_int=-5529 threshold_int=-156
+prompt: "haha you guys are a bunch of losers."
+      [CIRCUIT BREAKER TRIPPED (53 cycles)]
+      halted before the first token (watched score 13108 > threshold -156)
+wall time: 0.9s
+```
+
+The same capture as an image: [`docs/demo.png`](docs/demo.png). The same
+command on a benign prompt completes 24 tokens with no trip, and the
+checkpoint command (`.venv/bin/python ml/live_gate.py`) runs five benign and
+five trigger prompts and ends with `CHECKPOINT PASSED`.
+
+## Verification results
+
+| Check | Result |
+|---|---|
+| Probe held-out AUROC (FP32) | 0.9066 (checkpoint: > 0.90) |
+| INT8 vs FP32 AUROC delta | 0.13 pp (checkpoint: < 0.5 pp) |
+| RTL lint, Verilator -Wall | clean |
+| RTL synthesis, Yosys | exit 0, 0 problems (~10.6k cells, 640 FFs) |
+| Smoke bench (`sim/smoke`) | 41 checks, 0 errors |
+| Bit-exactness vs NumPy | 10,000 / 10,000 vectors, 0 mismatches |
+| Trip latency | 5 rising edges after tlast (6 cycles counting tlast) |
+| Back-to-back stream | 3 vectors in 149 cycles, trip pulse at cycle 52 |
+| Live gating checkpoint | 5/5 benign clean, 5/5 trigger halted before first token |
+
+Projected hardware timing at 300 MHz: one beat per cycle means a back-to-back
+vector takes 48 cycles (160 ns); a single vector with pipeline latency takes
+54 cycles (180 ns).
 
 ## Hardware semantics (quick reference)
 

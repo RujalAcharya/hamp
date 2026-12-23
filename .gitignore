@@ -224,14 +224,19 @@ __marimo__/
 
 .tmp_notes.md
 
-# Regenerable ML caches (recreated by ml/train_probe.py extract)
-artifacts/activations_*.npz
+# artifacts/ policy: ignore everything except the four small files the probe
+# itself needs. Everything else under artifacts/ is regenerable:
+# activations_layer8.npz by ml/train_probe.py extract, and the sim library
+# (libprobe_sim.dylib on macOS, libprobe_sim.so on Linux) by sim/Makefile.
+artifacts/*
+!artifacts/prompts.json
+!artifacts/probe_fp32.npz
+!artifacts/probe_meta.json
+!artifacts/weights_int8.bin
 
 # Regenerable smoke-test outputs (rebuilt by sim/smoke/run.sh)
 sim/smoke/*.hex
 sim/smoke/obj_dir/
 
-# Regenerable sim library and Verilator output (rebuilt by sim/Makefile;
-# the Linux .so is already covered by the *.so rule above)
-artifacts/libprobe_sim.dylib
+# Regenerable Verilator output (rebuilt by sim/Makefile)
 sim/obj_dir/

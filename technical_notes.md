@@ -253,10 +253,16 @@ for it. The checkpoint therefore uses a 24-token cap and keeps the first
 continuations that stay clean. Selection is deterministic per device; the
 chosen prompt set can differ on another GPU.
 
-### Next up
+### Task 6: polish and push ✅
 
-- **Polish and push:** final README architecture diagram and demo GIF,
-  artifacts policy, push to GitHub.
+- README: added an architecture diagram, a verification-results table, and a
+  demo section. The demo is a verbatim terminal capture of a trigger prompt
+  halting, rendered as `docs/demo.png` (no GIF tooling on this machine).
+- Artifacts policy: `.gitignore` now ignores `artifacts/*` except the four
+  files the probe needs (`prompts.json`, `probe_fp32.npz`, `probe_meta.json`,
+  `weights_int8.bin`). Everything else under `artifacts/` is regenerable.
+- Pushed `main` to `origin`
+  (`git@github.com:RujalAcharya/hardware-probe-cktbreaker.git`).
 
 ## Environment facts worth remembering
 
