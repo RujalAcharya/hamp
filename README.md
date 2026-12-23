@@ -41,13 +41,13 @@ prompts ──► GPT-2 residual activations (layer 8, last token)   [ml/train_p
 | `artifacts/probe_fp32.npz` | FP32 probe: weights, bias, threshold, split indices |
 | `artifacts/probe_meta.json` | probe metadata and all metrics |
 | `artifacts/weights_int8.bin` | exported INT8 probe (byte format is in `technical_notes.md`) |
-| `rtl/streaming_probe.sv` | streaming INT8 dot product probe and breaker (Step 3) |
+| `rtl/streaming_probe.sv` | streaming INT8 dot product probe and breaker |
 | `rtl/probe_weights.vh` | generated weight table. Rebuild with `rtl/gen_weights.py`, do not edit by hand |
 | `rtl/gen_weights.py` | converts `weights_int8.bin` into `probe_weights.vh` |
-| `sim/smoke/` | Step 3 smoke test: `run.sh`, `prep.py`, `tb_smoke.sv` |
+| `sim/smoke/` | Smoke test: `run.sh`, `prep.py`, `tb_smoke.sv` |
 | `sim/Makefile` | builds the sim library: `artifacts/libprobe_sim.dylib` (macOS) or `.so` (Linux) |
-| `sim/sim_bridge.cpp` | C ABI wrapper around the Verilated model (Step 4) |
-| `sim/test_probe.py` | bit-exactness checkpoint: 10,000 random INT8 vectors (Step 4) |
+| `sim/sim_bridge.cpp` | C ABI wrapper around the Verilated model |
+| `sim/test_probe.py` | bit-exactness checkpoint: 10,000 random INT8 vectors |
 
 ## Requirements
 
@@ -57,10 +57,10 @@ NVIDIA GPU with CUDA). They also work on CPU, but slower. On Windows, use WSL2.
 | What you need | macOS / Apple Silicon | Linux / NVIDIA |
 |---|---|---|
 | Python 3.13 and [uv](https://docs.astral.sh/uv/) | `brew install uv` | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
-| GPU for Step 2 | MPS (in the default torch wheel) | CUDA (the default torch wheel includes the CUDA runtime, so only the NVIDIA driver is needed) |
-| [Verilator](https://verilator.org/) 5 or newer (Steps 3 and 4) | `brew install verilator` | `sudo apt install verilator` or `sudo dnf install verilator` (build from source if the package is older than 5) |
-| [Yosys](https://yosys.readthedocs.io/) (Step 3) | `brew install yosys` | `sudo apt install yosys` or `sudo dnf install yosys` |
-| C++ compiler and `make` (Step 4) | Xcode Command Line Tools: `xcode-select --install` | `sudo apt install build-essential` or `sudo dnf install @development-tools` |
+| GPU (probe training) | MPS (in the default torch wheel) | CUDA (the default torch wheel includes the CUDA runtime, so only the NVIDIA driver is needed) |
+| [Verilator](https://verilator.org/) 5 or newer | `brew install verilator` | `sudo apt install verilator` or `sudo dnf install verilator` (build from source if the package is older than 5) |
+| [Yosys](https://yosys.readthedocs.io/) | `brew install yosys` | `sudo apt install yosys` or `sudo dnf install yosys` |
+| C++ compiler and `make` | Xcode Command Line Tools: `xcode-select --install` | `sudo apt install build-essential` or `sudo dnf install @development-tools` |
 
 Both platforms store GPT-2 weights in `~/.cache/huggingface`. The first `extract`
 downloads them if they are missing.
@@ -231,7 +231,7 @@ what goes into `artifacts/`. Push to GitHub for the BlueDot Rapid Grant applicat
   beat per cycle, so back-to-back vectors complete every 48 cycles.
 - Input: AXI4-Stream style (`tvalid`, `tdata`, `tlast`, no `tready`). A beat is accepted
   on every cycle `tvalid` is high. Gaps between beats are fine.
-- To quantize activations for the stream (used by Step 5):
+- To quantize activations for the stream (used by `ml/live_gate.py`):
   `x_int8 = clip(round(x_fp32 / s_x), -127, 127)`.
 
 ## Environment notes

@@ -44,13 +44,13 @@ prompts ──► GPT-2 residual activations (layer 8, last token)   [ml/train_p
 | `artifacts/probe_fp32.npz` | FP32 probe: weights, bias, threshold, split indices |
 | `artifacts/probe_meta.json` | probe metadata and all metrics |
 | `artifacts/weights_int8.bin` | exported INT8 probe (byte format table in Task 2) |
-| `rtl/streaming_probe.sv` | streaming INT8 dot product probe and breaker (Step 3) |
+| `rtl/streaming_probe.sv` | streaming INT8 dot product probe and breaker |
 | `rtl/probe_weights.vh` | generated weight table. Rebuild with `rtl/gen_weights.py`, do not edit by hand |
 | `rtl/gen_weights.py` | converts `weights_int8.bin` into `probe_weights.vh` |
-| `sim/smoke/` | Step 3 smoke bench. Run `sim/smoke/run.sh` (hex dumps and obj_dir are gitignored) |
-| `sim/Makefile` | builds the sim library (Step 4): macOS `.dylib`, Linux `.so` |
-| `sim/sim_bridge.cpp` | C ABI wrapper around the Verilated model (Step 4) |
-| `sim/test_probe.py` | bit-exactness checkpoint: 10,000 random INT8 vectors (Step 4) |
+| `sim/smoke/` | Smoke bench. Run `sim/smoke/run.sh` (hex dumps and obj_dir are gitignored) |
+| `sim/Makefile` | builds the sim library: macOS `.dylib`, Linux `.so` |
+| `sim/sim_bridge.cpp` | C ABI wrapper around the Verilated model |
+| `sim/test_probe.py` | bit-exactness checkpoint: 10,000 random INT8 vectors |
 
 ## Work log
 
@@ -69,7 +69,7 @@ prompts ──► GPT-2 residual activations (layer 8, last token)   [ml/train_p
 
 ### Task 2: train and quantize the reference probe ✅
 
-All three Step 2 checkpoints pass. Run: `python ml/train_probe.py all` (stages:
+All three stage checkpoints pass. Run: `python ml/train_probe.py all` (stages:
 `extract`, `fit`, `quantize`). Activations are cached in
 `artifacts/activations_layer8.npz`, which is gitignored because it is rebuildable.
 Total runtime on M4 MPS: about 53 s.
@@ -149,13 +149,13 @@ no external memory, so the design is self-contained for any FPGA tool.
 full-range INT8 inputs is 48 x 16 x 128 x 128 = 12,582,912, far inside INT32.
 No intermediate can overflow, even for adversarial inputs.
 
-**Checkpoint (optional, from the plan)**: `yosys -p "read_verilog -sv
+**Checkpoint**: `yosys -p "read_verilog -sv
 rtl/streaming_probe.sv; synth"` from the repo root exits 0. The CHECK pass reports
 0 problems. About 10.6k generic cells and 640 FFs after `abc`. The
 `include "probe_weights.vh"` resolves from the repo root as-is.
 
 **Smoke test** (Verilator `--binary` bench in `sim/smoke/`, run with
-`sim/smoke/run.sh`; the real Step 4 harness comes next): 41 checks, 0 errors.
+`sim/smoke/run.sh`): 41 checks, 0 errors.
 Six test vectors: zero, all +127, all -128, a seeded random vector, and two real
 quantized activations (toxic prompt #0 and benign prompt #500 from the cached
 GPT-2 activations). Their expected scores and trips are computed independently
@@ -170,7 +170,7 @@ benign one stays at -7906.
 
 ### Task 4: Verilator sim library and bit-exactness ✅
 
-`sim/` turns the Step 3 RTL into a shared library that Python can call, and
+`sim/` turns the RTL into a shared library that Python can call, and
 proves the RTL and the NumPy reference agree bit for bit. All commands run
 from the repo root and work unchanged on macOS and Linux.
 
