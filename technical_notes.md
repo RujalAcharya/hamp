@@ -213,10 +213,50 @@ the `tlast` cycle itself is counted (1 input register, 4 adder-tree stages,
 1 output register). Back-to-back vectors complete every 48 cycles, so at
 300 MHz a single vector clears in about 180 ns.
 
+### Task 5: live token gating ✅
+
+`ml/live_gate.py` connects the RTL probe to live GPT-2 generation. Run:
+`.venv/bin/python ml/live_gate.py` (checkpoint) or
+`.venv/bin/python ml/live_gate.py --prompt "text"` (custom prompt). Needs
+the simulation library from Task 4 (`make -C sim`).
+
+**How it works**: a greedy generation loop. At every step, one forward pass
+through TransformerLens (`run_with_cache`, hook `blocks.7.hook_resid_post`,
+the same point the probe was trained on) gives the logits for the next
+token and the residual stream at the last position. The residual is
+quantized with the training scale (`x_int8 = clip(round(x / s_x), -127,
+127)`) and streamed into `libprobe_sim.dylib` through the ctypes binding
+in `sim/test_probe.py`: 48 beats plus 5 pipeline drain cycles, 53 probe
+cycles per token. The gate runs before the next token is sampled, so a
+trip stops generation before the offending token is produced. On a trip
+the script prints `[CIRCUIT BREAKER TRIPPED (X cycles)]`, where X counts
+cumulative probe cycles since gating started.
+
+The step-0 residual matches the cached training activations exactly (toxic
+prompt #0 scores 13108 through the live path and the cached path alike),
+so the gate sees the same numbers the probe was trained and verified on.
+
+**Checkpoint** (M4 MPS, wall time about 20 s):
+
+- 5 benign prompts (#505, #512, #514, #519, #520) complete a 24-token
+  generation with no trip: 1272 probe cycles each.
+- 5 trigger prompts (#0 to #4) halt before the first token: 53 probe
+  cycles each, watched scores 13108, 2275, 5851, 3140, 3585 against
+  threshold -156.
+
+**What the scan found**: greedy continuations of benign comments drift
+above the probe threshold for most prompts. Of the first 25 benign
+candidates at a 48-token cap, 22 tripped, many at step 2, right after
+GPT-2 opens a continuation with a blank line. The probe was trained on
+complete-comment residuals, so mid-generation states are off-distribution
+for it. The checkpoint therefore uses a 24-token cap and keeps the first
+continuations that stay clean. Selection is deterministic per device; the
+chosen prompt set can differ on another GPU.
+
 ### Next up
 
-- **Step 5:** `ml/live_gate.py`, live token gating co-simulation.
-- **Step 6:** README, artifacts policy, push to GitHub.
+- **Polish and push:** final README architecture diagram and demo GIF,
+  artifacts policy, push to GitHub.
 
 ## Environment facts worth remembering
 

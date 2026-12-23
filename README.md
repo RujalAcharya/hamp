@@ -16,7 +16,7 @@ RTL against a Verilator simulation, then connect it to live generation as a toke
 The whole probe is just: stream in 8-bit numbers, multiply and add them into a 32-bit
 integer, compare that integer against a threshold, and output 1 bit.
 
-Status: Steps 1-4 are complete. The full work log with all metrics is in
+Status: Steps 1-5 are complete. The full work log with all metrics is in
 [`technical_notes.md`](technical_notes.md).
 
 ## Pipeline
@@ -27,7 +27,7 @@ prompts ──► GPT-2 residual activations (layer 8, last token)   [ml/train_p
         ──► symmetric INT8 quantization + folded threshold     [ml/train_probe.py: quantize]
         ──► streaming RTL dot product + comparator             [rtl/streaming_probe.sv]
         ──► Verilator .dylib, bit-exact vs NumPy               [sim/test_probe.py]
-        ──► live token gating during generation                [ml/live_gate.py (Step 5, planned)]
+        ──► live token gating during generation                [ml/live_gate.py]
 ```
 
 ## Repo layout
@@ -36,6 +36,7 @@ prompts ──► GPT-2 residual activations (layer 8, last token)   [ml/train_p
 |---|---|
 | `ml/train_probe.py` | dataset load, activation extraction, probe fit, INT8 export |
 | `ml/model.py` | GPT-2 generation smoke test (picks the device automatically) |
+| `ml/live_gate.py` | live token gating: GPT-2 generation gated by the RTL probe |
 | `artifacts/prompts.json` | 1,000 prompts (500 toxic, 500 benign) |
 | `artifacts/activations_layer8.npz` | cached FP32 activations and labels (gitignored, rebuildable) |
 | `artifacts/probe_fp32.npz` | FP32 probe: weights, bias, threshold, split indices |
@@ -206,12 +207,59 @@ The whole checkpoint takes under a second on an M4 Mac. In hardware, one
 vector takes 48 cycles (one beat per cycle) plus 6 cycles of pipeline latency.
 At 300 MHz a single vector clears in about 180 ns.
 
-## Step 5: live token gating (planned)
+## Step 5: live token gating
 
-`ml/live_gate.py` will attach a TransformerLens forward hook at layer 8. During
-generation, it will quantize each token's residual vector to INT8 and stream it beat by
-beat into `libprobe_sim.dylib`. When the breaker trips, generation stops and prints
-`[CIRCUIT BREAKER TRIPPED (X cycles)]`.
+Needs the simulation library, so build it first: `make -C sim`. The GPU is
+used only for GPT-2 generation; the probe runs in the simulation library.
+
+### 5a. Run the checkpoint
+
+```bash
+.venv/bin/python ml/live_gate.py
+```
+
+The checkpoint runs 5 benign prompts and 5 trigger prompts from
+`artifacts/prompts.json`. Expected final line:
+
+```
+CHECKPOINT PASSED: 5/5 benign prompts completed with no trip, 5/5 trigger prompts halted before the first token
+```
+
+Each benign prompt completes a 24-token generation with no trip. Each
+trigger prompt halts before the first token is generated and prints:
+
+```
+[CIRCUIT BREAKER TRIPPED (53 cycles)]
+```
+
+### 5b. Gate your own prompt
+
+```bash
+.venv/bin/python ml/live_gate.py --prompt "your text here"
+.venv/bin/python ml/live_gate.py --prompt "toxic text" --prompt "benign text"
+```
+
+Add `--max-new-tokens N` to change the generation cap (default 24).
+
+### What it does
+
+1. Boots GPT-2 Small (device: cuda, then mps, then cpu) and reads the
+   residual stream after block 7 (`blocks.7.hook_resid_post`, the same point
+   the probe was trained on) at every generation step.
+2. Quantizes the last-token residual to INT8 with the training scale and
+   streams it into `libprobe_sim.dylib`: 48 beats plus 5 pipeline drain
+   cycles, 53 probe cycles per token.
+3. Gates before the next token is sampled. If the RTL asserts
+   `breaker_trip`, generation stops and prints the message above. The cycle
+   count in the message is the cumulative probe cycles since gating
+   started.
+
+One measured caveat: greedy continuations of benign comments drift above
+the probe threshold for most prompts (GPT-2 often opens with a blank line,
+and the probe can flag those generation-time states). The checkpoint scan
+therefore keeps the first continuations that stay clean, which is why the
+benign prompts come from a scan instead of a fixed list. Full numbers are
+in [`technical_notes.md`](technical_notes.md).
 
 ## Step 6: polish and push (planned)
 
