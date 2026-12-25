@@ -1,4 +1,4 @@
-# hardware-probe-cktbreaker
+# HAMP
 
 An FPGA implementation of a level-2 linear probe and circuit breaker for a language model.
 
